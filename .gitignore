@@ -1,0 +1,28 @@
+# the dataset is ~100s of MB and is downloaded, never committed
+data/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# note: figures/ is deliberately NOT ignored.
+# the plots are what a reader looks at first.
+
+# trained-model outputs: ~65 MB of .npz, rebuilt by run_all.py
+predictions/
+predictions_faithful/
+
+# logs from long runs
+*.log
+
+# mac
+.DS_Store
+
+# my scratch: old copies, zips I used to move files around, one-off helpers
+*.zip
+faithful_port/
+/threshold.py
+lenghts.py
+seeds.sh
