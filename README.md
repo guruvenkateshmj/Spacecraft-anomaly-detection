@@ -10,11 +10,17 @@ found in the thresholding: **anomalies that fall inside the first rolling
 window mask themselves**, and I backed that up with a controlled experiment.
 I also tried a fix, and it didn't win. That result is written up here too.
 
-**Status:** Milestone 1 (NASA SMAP/MSL) done. Milestone 2 (ESA-ADB) next.
+In Milestone 2 I moved the same pipeline to ESA's anomaly detection benchmark
+(ESA-ADB). The main finding there is about **units**: ESA's best telemanom
+result comes from a single fixed error floor. Once I converted that floor into
+my scaled units, my F0.5 went from 0.144 to 0.739 without retraining anything.
+
+**Status:** Milestone 1 (NASA SMAP/MSL) done. Milestone 2 (ESA-ADB Mission 1):
+pipeline checked against ESA's code, seed 0 done, seeds 1 and 2 training.
 
 ---
 
-## Results at a glance
+## Milestone 1 results at a glance
 
 82 label rows, 105 labelled anomalies, 3 training seeds, pruning on.
 
@@ -211,7 +217,7 @@ that isn't the constant" already finds 94% of anomalies with 100% precision.
 
 ---
 
-## Limitations
+## Limitations (Milestone 1)
 
 - **Precision gap.** 79.6% vs the paper's 87.5%, consistent across seeds.
   Likely contributors: Keras of that era used `hard_sigmoid` gates where
@@ -235,6 +241,146 @@ that isn't the constant" already finds 94% of anomalies with 100% precision.
 
 ---
 
+## Milestone 2: ESA-ADB Mission 1
+
+ESA's Anomaly Detection Benchmark (ESA-ADB, Kotowski et al., 2024) is real
+telemetry from an ESA mission, with events labelled by spacecraft operations
+engineers. I used the lightweight subset of Mission 1 that the benchmark uses
+in its own experiments: channels 41 to 46.
+
+Two questions: does my port still work on telemetry this different, and can I
+reproduce ESA's own telemanom numbers?
+
+### The data
+
+| | |
+|---|---|
+| Channels | 41–46, one model per channel |
+| Sampling | resampled to a 30 s grid, the way ESA-ADB does it |
+| Training | 2000 to 2006-10, 7.1 million rows per channel |
+| Validation | 2006-10 to 2007-01, 265,000 rows |
+| Test | 2007 to 2013, 7.36 million rows |
+| Labelled test events | 65: 29 anomalies and 36 rare events |
+
+Rare events are unusual but not anomalies. ESA's headline score counts both.
+
+**Scoring** is ESA's corrected event-wise F0.5. The six channels are combined
+first (a moment is flagged if any channel flags it). Recall is the share of
+events that a detection touches. Event-level precision counts a detection that
+touches no labelled event as a false positive, and is then multiplied by the
+time-based true negative rate, so flagging long stretches of normal data costs
+precision too.
+
+### Checking it against ESA's code
+
+| Check | Result |
+|---|---|
+| My loader (`src/esa_data.py`) vs a line-by-line pandas copy of ESA-ADB's preprocessing | **13 / 13** data slices identical, all 6 rescued short events identical |
+| My scorer (`src/esa_scoring.py`) vs ESA-ADB's official `ESAScores` | **34 / 34** cases identical (largest difference 2.8e-17) |
+
+### Training
+
+Model and training rules are the same as in Milestone 1. The difference is
+size: one pass over 7.1 million windows would take hours per epoch. So every
+epoch trains on 50,000 windows drawn at random from the whole training period,
+and validation uses the same 10,000 windows every epoch so early stopping
+compares like with like. Prediction is not sampled: all 7.36 million test
+windows get one. The six channels took 280 minutes on my MacBook's CPU.
+
+### First result: far too many false alarms
+
+Seed 0, anomalies and rare events:
+
+| | Corrected precision | Recall | F0.5 |
+|---|---|---|---|
+| My port | 0.119 | 0.831 | 0.144 |
+| ESA: Telemanom-ESA | 0.148 | 0.894 | 0.178 |
+| ESA: Telemanom-ESA-Pruned | 0.999 | 0.424 | 0.786 |
+
+Recall was fine, but 396 of my 450 event-level detections touched no labelled
+event. I was close to ESA's first variant and nowhere near the second.
+
+### What "Pruned" means: one number, and its units
+
+According to the ESA-ADB paper, Telemanom-ESA-Pruned changes one setting. In
+the thresholding there is a check that skips any window whose largest smoothed
+error is below a fixed floor. telemanom hard-codes that floor at 0.05. ESA found
+it far too high for their data and used 0.007, and their unpruned variant drops
+the check altogether. (Despite the name, this has nothing to do with the
+p = 0.13 pruning step, which runs in every version.)
+
+The detail that matters is in ESA's code. Their model works on standardised
+data, but they convert the predictions back to raw telemetry units before
+taking the error (`modeling.py`, "Revert standardization"). So their 0.007 is
+in **raw units**. My errors stay in z-units, where raw error = z error × std.
+My training stds are 0.011 to 0.025, so my 0.05 floor was only 0.0006 to
+0.0012 in raw units, about 6 to 13 times lower than ESA's.
+
+My floor never blocked anything. With it removed, all six channels give
+byte-identical detections, so my first run was in effect ESA's unpruned
+variant.
+
+The same floor in my units is 0.007 / std, worked out per channel (0.28 to
+0.63). `score_esa.py --esa-pruned` does the conversion and reuses the saved
+predictions:
+
+| | Corrected precision | Recall | F0.5 | False positives |
+|---|---|---|---|---|
+| My port, telemanom's floor | 0.119 | 0.831 | 0.144 | 396 |
+| **My port, ESA's floor** | **0.961** | **0.385** | **0.739** | **1** |
+| ESA: Telemanom-ESA-Pruned | 0.999 | 0.424 | 0.786 | — |
+
+The flagged share of the test period drops from 0.75% to 0.12%.
+
+### The floor separates anomalies from rare events
+
+The recall drop isn't spread evenly:
+
+| | Anomalies found (of 29) | Rare events found (of 36) |
+|---|---|---|
+| telemanom's floor | 26 | 28 |
+| ESA's floor | 24 | **1** |
+
+Rare events leave small prediction errors and the floor removes them. Real
+anomalies leave big ones and mostly survive. Scored on anomalies alone, ESA's
+floor gives corrected precision 0.959, recall 0.828 (24 of 29) and F0.5 0.930.
+On this subset, most of what "Pruned" does is filter out rare events.
+
+### Where the false alarms came from
+
+Each channel scored on its own, seed 0:
+
+| Channel | Sequences, telemanom's floor | False positives | Sequences, ESA's floor | False positives |
+|---|---|---|---|---|
+| 41 | 179 | 103 | 16 | 0 |
+| 42 | 90 | 44 | 29 | 2 |
+| 43 | 67 | 10 | 17 | 0 |
+| 44 | 50 | 6 | 22 | 1 |
+| 45 | 279 | 214 | 14 | 0 |
+| 46 | 96 | 47 | 32 | 1 |
+
+Channels 45 and 41 caused three quarters of the false alarms. Channels 43 and
+44 alone already scored F0.5 0.78 and 0.77 with telemanom's floor.
+
+### Limitations (Milestone 2, so far)
+
+- **One seed.** Seeds 1 and 2 are training now. In Milestone 1 the seed alone
+  moved F0.5 by about 0.05, so the remaining gap to ESA (0.739 vs 0.786) may
+  be within that spread.
+- **0.007 is ESA's number, not mine.** ESA picked it by looking at their own
+  model's training errors. I apply it unchanged, converted to my units, and
+  never tuned it on the test set. Seeds 1 and 2 also save predictions on the
+  validation months, so I can choose a floor from my own model's errors.
+- **Not the same model as ESA's.** ESA trains one model on all six channels
+  together, removes labelled anomalies from the training data and allows up
+  to 1000 epochs. I train one model per channel on sampled epochs, with the
+  anomalies left in.
+- **One metric.** I compute ESA's headline corrected event-wise F0.5 only.
+  ESA reports that the higher floor hurts their channel-aware scores, which I
+  don't compute.
+
+---
+
 ## Repository layout
 
 ```
@@ -245,15 +391,21 @@ src/
   threshold.py     port of telemanom's errors.py (+ my --streaming-start option)
   scoring.py       port of detector.py's scoring
   baselines.py     z-score and min/max baselines
+  esa_data.py      ESA-ADB loader: 30 s grid, labels, split, scaling
+  esa_scoring.py   ESA-ADB's corrected event-wise metric
 train.py           train one channel, save predictions
 run_all.py         train all 81 channels, detect, score all 82 rows
 run_baselines.py   the two baselines
 plot_channel.py    telemetry / error / threshold plot for one channel
 truncate_test.py   the first-window experiment
 sweep_history.py   the streaming-start sweep
-make_figures.py    every figure in this README, from results/
+make_figures.py    every Milestone 1 figure in this README, from results/
+esa_check.py       summary of the loaded ESA data
+train_esa.py       train channels 41-46 with sampled epochs
+score_esa.py       detect, combine channels, score (--esa-pruned for ESA's floor)
+seeds_esa.sh       ESA seeds 1 and 2, trained and scored
 results/           every result CSV the figures and tables come from
-verify_against_original/   the checks against telemanom's code
+verify_against_original/   the checks against telemanom's and ESA-ADB's code
 ```
 
 ## Running it
@@ -277,6 +429,17 @@ python make_figures.py
 Detection only needs the saved predictions, so everything after the first
 `run_all.py` takes about a minute per seed.
 
+For Milestone 2, download the ESA Anomalies Dataset from Zenodo
+(doi.org/10.5281/zenodo.12528696, linked from the ESA-ADB repo) and unzip
+`ESA-Mission1` so that `data/esa/ESA-Mission1/` exists.
+
+```
+python esa_check.py                         # what got loaded
+python train_esa.py --seed 0                # ~4.5 h on my MacBook
+python score_esa.py --seed 0                # telemanom's error floor
+python score_esa.py --seed 0 --esa-pruned   # ESA's floor, ~11 min, no retraining
+```
+
 ## References
 
 - K. Hundman, V. Constantinou, C. Laporte, I. Colwell, T. Soderstrom.
@@ -284,9 +447,13 @@ Detection only needs the saved predictions, so everything after the first
   Thresholding.* KDD 2018. Code: github.com/khundman/telemanom
 - R. Wu, E. Keogh. *Current Time Series Anomaly Detection Benchmarks are
   Flawed and are Creating the Illusion of Progress.* IEEE TKDE, 2021.
+- K. Kotowski, C. Haskamp, et al. *European Space Agency Benchmark for
+  Anomaly Detection in Satellite Telemetry.* arXiv:2406.17826, 2024.
+  Code: github.com/kplabs-pl/ESA-ADB
 
 ## What's next
 
-Milestone 2: run the same pipeline on the ESA Anomaly Detection Benchmark
-(Mission 1, channels 41–46), and test whether first-window masking shows up on
-ESA's data too.
+- ESA seeds 1 and 2 (training now), then report mean ± SD like Milestone 1.
+- Choose my own error floor from validation errors instead of borrowing 0.007.
+- Test whether first-window masking shows up on ESA's data too.
+- Figures for Milestone 2.

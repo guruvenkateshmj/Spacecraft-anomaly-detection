@@ -29,7 +29,16 @@ Output: predictions_esa/<channel>_seed<n>.npz with
     sequences          labelled events in test (anomalies + rare events)
     anomaly_sequences  just the anomalies
     gaps               communication gaps (none on these channels, kept anyway)
+    validation         the scaled validation series (the 3 held-out months)
+    validation_predicted   predictions for it, from the same final model
     plus mean/std of the scaling and the training history
+
+and the final weights as predictions_esa/<channel>_seed<n>.pt.
+
+Seed 0 saved neither the validation predictions nor the weights. I added both
+for seeds 1 and 2 so I can choose my own error floor from errors the model
+makes on data it didn't train on, instead of borrowing ESA-ADB's 0.007
+(README, Milestone 2).
 
 I store the test series instead of the (n, 10) target table that train.py
 saves: at 7.36 million rows that table would be ~300 MB per file. It's
@@ -202,6 +211,12 @@ def train_channel(channel, seed, max_epochs, windows_per_epoch, patience,
     predicted = predict_all(model, test)
     print(f"  done in {(time.time() - started) / 60:.1f} min")
 
+    # The validation months too, with the same final weights. Detection never
+    # uses these. They're about 265,000 rows, under 4% of the test half, so
+    # this adds very little time.
+    print("  predicting the validation months...")
+    validation_predicted = predict_all(model, data["validation"])
+
     # In this file, events are [start, end] row numbers into `test`.
     def as_array(pairs):
         return np.array(pairs, dtype=np.int64).reshape(-1, 2)
@@ -213,11 +228,18 @@ def train_channel(channel, seed, max_epochs, windows_per_epoch, patience,
              sequences=as_array(data["sequences"]),
              anomaly_sequences=as_array(data["anomaly_sequences"]),
              gaps=as_array(data["gaps"]),
+             validation=data["validation"][:, 0],
+             validation_predicted=validation_predicted,
              mean=data["mean"], std=data["std"],
              history=np.array(history), windows_per_epoch=windows_per_epoch)
     error = np.abs(test[L_S:L_S + len(predicted), 0] - predicted).mean()
     print(f"  test MAE (step 1, scaled units) {error:.4f}")
     print(f"  saved {path}")
+
+    # The weights, so I never have to retrain just to predict something new.
+    weights_path = out_dir / f"{channel}_seed{seed}.pt"
+    torch.save(model.state_dict(), weights_path)
+    print(f"  saved {weights_path}")
 
 
 def main():
