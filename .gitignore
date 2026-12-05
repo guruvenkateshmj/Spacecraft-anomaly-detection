@@ -26,3 +26,7 @@ faithful_port/
 /threshold.py
 lenghts.py
 seeds.sh
+
+# ESA model outputs (~60 MB per channel), rebuilt by train_esa.py
+predictions_esa/
+predictions_esa_quick/

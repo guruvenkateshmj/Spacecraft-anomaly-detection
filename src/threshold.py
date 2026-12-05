@@ -26,6 +26,13 @@ ERROR_BUFFER = 100      # steps pulled in on each side of a flagged point
 P = 0.13                # minimum percent drop between sequences when pruning
 SD_LIM = 12.0           # z values are searched from 2.5 up to (not including) this
 
+# The error floor: a window can only flag something if its biggest smoothed
+# error is above this. telemanom hard-codes 0.05. Unlike the other size checks
+# it's an absolute number, so it depends on the units of the errors. On my
+# z-scaled ESA data 0.05 never blocks anything. ESA-ADB's "Pruned" variant sets
+# it to 0.007 in raw units (score_esa.py converts that for me).
+MIN_ERROR_VALUE = 0.05
+
 
 def consecutive_groups(indices):
     """Split sorted integer indices into runs of consecutive numbers.
@@ -88,7 +95,8 @@ class ErrorWindow:
     """One window of smoothed errors. Mirrors errors.py's ErrorWindow class."""
 
     def __init__(self, smoothed_all, y_test_all, start_idx, end_idx,
-                 window_num, n_test_values, judge_newest=None):
+                 window_num, n_test_values, judge_newest=None,
+                 min_error_value=MIN_ERROR_VALUE):
         self.i_anom = np.array([])
         self.E_seq = []
         self.non_anom_max = -1000000
@@ -107,6 +115,9 @@ class ErrorWindow:
         if judge_newest is None:
             judge_newest = window_num != 0
         self.judge_newest = judge_newest
+
+        # The error floor checked in compare_to_epsilon. See MIN_ERROR_VALUE.
+        self.min_error_value = min_error_value
         self.sd_threshold = SD_LIM
         self.sd_threshold_inv = SD_LIM
 
@@ -194,9 +205,12 @@ class ErrorWindow:
         # telemetry itself moves, don't flag anything in this window. Note
         # the source checks the non-inverted e_s here even on the inverse
         # pass, so I do the same.
+        #
+        # The last line is the error floor. The source has 0.05 written in
+        # here; I made it a setting so I can run ESA-ADB's 0.007 as well.
         if not (self.sd_e_s > (.05 * self.sd_values)
                 or max(self.e_s) > (.05 * self.inter_range)) \
-                or not max(self.e_s) > 0.05:
+                or not max(self.e_s) > self.min_error_value:
             return
 
         # Two conditions, not one: above the threshold AND bigger than 5% of
@@ -349,11 +363,15 @@ def window_plan(n_values, n_windows, streaming_start):
 
 
 def detect_anomalies(y_test, predicted, channel_id, use_pruning=True,
-                     streaming_start=False):
+                     streaming_start=False, min_error_value=MIN_ERROR_VALUE):
     """The whole of errors.py's process_batches, lines 111-168.
 
     streaming_start=False is the faithful port. True is my change to the first
     window - see window_plan.
+
+    min_error_value is the error floor (see MIN_ERROR_VALUE). The default is
+    telemanom's 0.05. It must be in the same units as the errors, so for
+    ESA-ADB's 0.007 on my z-scaled data I pass 0.007 / std.
 
     Returns the flagged sequences as [start, end] positions in the original
     test file (the +250 at the end shifts them past the steps the model needed
@@ -380,7 +398,7 @@ def detect_anomalies(y_test, predicted, channel_id, use_pruning=True,
     plan = window_plan(n_values, n_windows, streaming_start)
     for i, (prior_idx, idx, judge_newest) in enumerate(plan):
         window = ErrorWindow(smoothed, y_test, prior_idx, idx, i, n_values,
-                             judge_newest)
+                             judge_newest, min_error_value)
 
         window.find_epsilon()
         window.find_epsilon(inverse=True)
