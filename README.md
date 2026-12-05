@@ -13,10 +13,11 @@ I also tried a fix, and it didn't win. That result is written up here too.
 In Milestone 2 I moved the same pipeline to ESA's anomaly detection benchmark
 (ESA-ADB). The main finding there is about **units**: ESA's best telemanom
 result comes from a single fixed error floor. Once I converted that floor into
-my scaled units, my F0.5 went from 0.144 to 0.739 without retraining anything.
+my scaled units, my F0.5 went from 0.20 to 0.73 (mean of 3 seeds) without
+retraining anything.
 
 **Status:** Milestone 1 (NASA SMAP/MSL) done. Milestone 2 (ESA-ADB Mission 1):
-pipeline checked against ESA's code, seed 0 done, seeds 1 and 2 training.
+pipeline checked against ESA's code, 3 seeds done. Next: my own error floor.
 
 ---
 
@@ -285,20 +286,22 @@ size: one pass over 7.1 million windows would take hours per epoch. So every
 epoch trains on 50,000 windows drawn at random from the whole training period,
 and validation uses the same 10,000 windows every epoch so early stopping
 compares like with like. Prediction is not sampled: all 7.36 million test
-windows get one. The six channels took 280 minutes on my MacBook's CPU.
+windows get one. Each seed takes about 4.5 hours for all six channels on my
+MacBook's CPU.
 
 ### First result: far too many false alarms
 
-Seed 0, anomalies and rare events:
+Anomalies and rare events, mean ± SD over 3 seeds:
 
 | | Corrected precision | Recall | F0.5 |
 |---|---|---|---|
-| My port | 0.119 | 0.831 | 0.144 |
+| My port | 0.165 ± 0.040 | 0.836 ± 0.024 | 0.196 ± 0.045 |
 | ESA: Telemanom-ESA | 0.148 | 0.894 | 0.178 |
 | ESA: Telemanom-ESA-Pruned | 0.999 | 0.424 | 0.786 |
 
-Recall was fine, but 396 of my 450 event-level detections touched no labelled
-event. I was close to ESA's first variant and nowhere near the second.
+Recall was fine, but most detections touched no labelled event: 220 to 396
+false positives depending on the seed. I was close to ESA's first variant and
+nowhere near the second.
 
 ### What "Pruned" means: one number, and its units
 
@@ -317,60 +320,75 @@ My training stds are 0.011 to 0.025, so my 0.05 floor was only 0.0006 to
 0.0012 in raw units, about 6 to 13 times lower than ESA's.
 
 My floor never blocked anything. With it removed, all six channels give
-byte-identical detections, so my first run was in effect ESA's unpruned
-variant.
+byte-identical detections (checked on seed 0), so my first run was in effect
+ESA's unpruned variant.
 
 The same floor in my units is 0.007 / std, worked out per channel (0.28 to
 0.63). `score_esa.py --esa-pruned` does the conversion and reuses the saved
 predictions:
 
-| | Corrected precision | Recall | F0.5 | False positives |
+| 3 seeds, mean ± SD | Corrected precision | Recall | F0.5 | False positives |
 |---|---|---|---|---|
-| My port, telemanom's floor | 0.119 | 0.831 | 0.144 | 396 |
-| **My port, ESA's floor** | **0.961** | **0.385** | **0.739** | **1** |
+| My port, telemanom's floor | 0.165 ± 0.040 | 0.836 ± 0.024 | 0.196 ± 0.045 | 289 ± 94 |
+| **My port, ESA's floor** | **0.948 ± 0.023** | **0.385 ± 0.015** | **0.733 ± 0.021** | **1.3 ± 0.6** |
 | ESA: Telemanom-ESA-Pruned | 0.999 | 0.424 | 0.786 | — |
 
-The flagged share of the test period drops from 0.75% to 0.12%.
+| Seed | F0.5, telemanom's floor | F0.5, ESA's floor | Flagged share of the test period |
+|---|---|---|---|
+| 0 | 0.144 | 0.739 | 0.75% → 0.12% |
+| 1 | 0.228 | 0.710 | 0.55% → 0.14% |
+| 2 | 0.215 | 0.751 | 0.60% → 0.14% |
+
+The floor also makes the results much more stable: false positives range from
+220 to 396 across seeds without it, and from 1 to 2 with it.
 
 ### The floor separates anomalies from rare events
 
 The recall drop isn't spread evenly:
 
-| | Anomalies found (of 29) | Rare events found (of 36) |
+| Seed | Anomalies found (of 29), telemanom's floor → ESA's | Rare events found (of 36), telemanom's floor → ESA's |
 |---|---|---|
-| telemanom's floor | 26 | 28 |
-| ESA's floor | 24 | **1** |
+| 0 | 26 → 24 | 28 → **1** |
+| 1 | 25 → 24 | 28 → **0** |
+| 2 | 26 → 24 | 30 → **2** |
 
 Rare events leave small prediction errors and the floor removes them. Real
 anomalies leave big ones and mostly survive. Scored on anomalies alone, ESA's
-floor gives corrected precision 0.959, recall 0.828 (24 of 29) and F0.5 0.930.
-On this subset, most of what "Pruned" does is filter out rare events.
+floor gives corrected precision 0.947 ± 0.021, recall 0.828 (24 of 29 in every
+seed) and F0.5 0.920 ± 0.016. On this subset, most of what "Pruned" does is
+filter out rare events.
 
 ### Where the false alarms came from
 
-Each channel scored on its own, seed 0:
+Each channel scored on its own, mean over 3 seeds:
 
 | Channel | Sequences, telemanom's floor | False positives | Sequences, ESA's floor | False positives |
 |---|---|---|---|---|
-| 41 | 179 | 103 | 16 | 0 |
-| 42 | 90 | 44 | 29 | 2 |
-| 43 | 67 | 10 | 17 | 0 |
-| 44 | 50 | 6 | 22 | 1 |
-| 45 | 279 | 214 | 14 | 0 |
-| 46 | 96 | 47 | 32 | 1 |
+| 41 | 149 | 75.0 | 20 | 1.0 |
+| 42 | 92 | 43.7 | 28 | 2.0 |
+| 43 | 87 | 22.0 | 22 | 0.3 |
+| 44 | 60 | 11.0 | 21 | 1.0 |
+| 45 | 191 | 126.7 | 17 | 0.3 |
+| 46 | 80 | 31.0 | 33 | 1.0 |
 
-Channels 45 and 41 caused three quarters of the false alarms. Channels 43 and
-44 alone already scored F0.5 0.78 and 0.77 with telemanom's floor.
+Channels 45 and 41 cause about two thirds of the false alarms, and channel 44
+is the cleanest in every seed. With ESA's floor, the few false alarms left come
+mostly from channel 42 (2 in every seed when it's scored alone).
 
-### Limitations (Milestone 2, so far)
+### Limitations (Milestone 2)
 
-- **One seed.** Seeds 1 and 2 are training now. In Milestone 1 the seed alone
-  moved F0.5 by about 0.05, so the remaining gap to ESA (0.739 vs 0.786) may
-  be within that spread.
+- **The gap to ESA is real.** 0.786 − 0.733 = 0.053, about 2.5 SD of my
+  3-seed spread, so it isn't seed noise. Most of it is precision: ESA has
+  essentially no false positives, and each of my 1 or 2 costs about 4 points
+  of event precision.
+- **ESA's own numbers need some care.** Their recall of 0.424 × 65 events =
+  27.6, which isn't a whole number of events. Their table may average several
+  runs, so I compare at the second decimal, not the third.
 - **0.007 is ESA's number, not mine.** ESA picked it by looking at their own
   model's training errors. I apply it unchanged, converted to my units, and
-  never tuned it on the test set. Seeds 1 and 2 also save predictions on the
-  validation months, so I can choose a floor from my own model's errors.
+  never tuned it on the test set. Seeds 1 and 2 also saved predictions on the
+  validation months (seed 0 predates that), so I can choose a floor from my
+  own model's errors.
 - **Not the same model as ESA's.** ESA trains one model on all six channels
   together, removes labelled anomalies from the training data and allows up
   to 1000 epochs. I train one model per channel on sampled epochs, with the
@@ -453,7 +471,8 @@ python score_esa.py --seed 0 --esa-pruned   # ESA's floor, ~11 min, no retrainin
 
 ## What's next
 
-- ESA seeds 1 and 2 (training now), then report mean ± SD like Milestone 1.
 - Choose my own error floor from validation errors instead of borrowing 0.007.
+- Check which 5 anomalies are missed in every seed, like Milestone 1's
+  stability analysis.
 - Test whether first-window masking shows up on ESA's data too.
 - Figures for Milestone 2.
