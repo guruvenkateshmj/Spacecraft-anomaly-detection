@@ -15,6 +15,7 @@ Writes:
     results/esa_detections_seed<n><suffix>.npz   flagged [start, end] rows per channel
     results/esa_scores_seed<n><suffix>.csv       the scores
     results/esa_channels_seed<n><suffix>.csv     each channel scored on its own
+    results/esa_dailyfloors_seed<n><suffix>.npz  with --drift-floor: the floor per day
 
 Usage:
     python score_esa.py                     # seed 0, pruning on
@@ -23,6 +24,8 @@ Usage:
     python score_esa.py --esa-pruned        # ESA-ADB's error floor of 0.007 (see below)
     python score_esa.py --seed 1 --own-floor   # my floor from the validation months
                                                # (run pick_floor.py --seed 1 first)
+    python score_esa.py --seed 1 --drift-floor rolling   # Milestone 3: floors that
+    python score_esa.py --seed 1 --drift-floor aci       # move with the drift
 """
 
 import argparse
@@ -32,9 +35,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src.drift_floor import aci_floor, per_step, rolling_floor
 from src.esa_data import ESA_CHANNELS, STEP, load_esa_channel
 from src.esa_scoring import detection_intervals, esa_event_scores, test_labels
-from src.threshold import MIN_ERROR_VALUE, detect_anomalies
+from src.threshold import MIN_ERROR_VALUE, detect_anomalies, smooth_errors
 from src.windows import test_targets
 
 PREDICTION_DIR = Path("predictions_esa")
@@ -57,13 +61,36 @@ ESA_REFERENCE = {
 ESA_PRUNED_FLOOR = 0.007
 
 
-def detect_channel(channel, seed, use_pruning, streaming_start, esa_pruned, own_floor):
-    """Flagged [start, end] test rows for one channel, its test length, and
-    the error floor I used (in my z-units)."""
+def moving_floor(saved, channel, kind, start_floor):
+    """My Milestone 3 floors (src/drift_floor.py), one per smoothed test error.
+
+    Both start from my Milestone 2 floor and are updated once a day, from
+    earlier errors only. Returns the floor per error and the floor per day.
+    """
+    test_errors = smooth_errors(test_targets(saved["test"].reshape(-1, 1)),
+                                saved["predicted"], channel)
+    validation_errors = smooth_errors(test_targets(saved["validation"].reshape(-1, 1)),
+                                      saved["validation_predicted"], channel)
+    if kind == "rolling":
+        daily = rolling_floor(validation_errors, test_errors, start_floor)
+    else:
+        daily, target, _, crossed = aci_floor(validation_errors, test_errors, start_floor)
+        # The ACI guarantee, checked: how often the floor was crossed vs the target.
+        print(f"   ACI: floor crossed on {crossed.mean():.1%} of days, target {target:.1%}")
+    return per_step(daily, len(test_errors)), daily
+
+
+def detect_channel(channel, seed, use_pruning, streaming_start, esa_pruned, own_floor,
+                   drift_floor):
+    """Flagged [start, end] test rows for one channel, its test length, the
+    error floor I used (in my z-units) and, for a moving floor, its value per day."""
     saved = np.load(PREDICTION_DIR / f"{channel}_seed{seed}.npz")
     test = saved["test"].reshape(-1, 1)
     y_test = test_targets(test)                  # (n - 260, 10), same as Milestone 1
-    if own_floor is not None:
+    daily = None
+    if drift_floor is not None:
+        floor, daily = moving_floor(saved, channel, drift_floor, own_floor)
+    elif own_floor is not None:
         floor = own_floor                        # from pick_floor.py, already in z-units
     elif esa_pruned:
         floor = ESA_PRUNED_FLOOR / float(saved["std"])
@@ -71,7 +98,7 @@ def detect_channel(channel, seed, use_pruning, streaming_start, esa_pruned, own_
         floor = MIN_ERROR_VALUE                  # telemanom's 0.05
     flagged, _ = detect_anomalies(y_test, saved["predicted"], channel,
                                   use_pruning, streaming_start, floor)
-    return flagged, len(test), floor
+    return flagged, len(test), floor, daily
 
 
 def to_flags(sequence_lists, n_rows):
@@ -83,29 +110,37 @@ def to_flags(sequence_lists, n_rows):
     return flags
 
 
-def main(seed, use_pruning, streaming_start, esa_pruned, own_floor):
+def main(seed, use_pruning, streaming_start, esa_pruned, own_floor, drift_floor):
     suffix = (("_stream" if streaming_start else "")
               + ("" if use_pruning else "_noprune")
               + ("_esapruned" if esa_pruned else "")
-              + ("_ownfloor" if own_floor else ""))
+              + ("_ownfloor" if own_floor else "")
+              + (f"_{drift_floor}" if drift_floor else ""))
 
-    # My own floors, one per channel, written by pick_floor.py.
+    # My own floors, one per channel, written by pick_floor.py. The moving
+    # floors start from them too.
     own_floors = {}
-    if own_floor:
+    if own_floor or drift_floor:
         floors = pd.read_csv(f"results/esa_floors_seed{seed}.csv")
         own_floors = dict(zip(floors.channel, floors.floor))
     started = time.time()
 
-    detections, n_rows = {}, None
+    detections, daily_floors, n_rows = {}, {}, None
     for channel in ESA_CHANNELS:
         t = time.time()
-        detections[channel], n, floor = detect_channel(channel, seed, use_pruning,
-                                                       streaming_start, esa_pruned,
-                                                       own_floors.get(channel))
+        detections[channel], n, floor, daily = detect_channel(
+            channel, seed, use_pruning, streaming_start, esa_pruned,
+            own_floors.get(channel), drift_floor)
         assert n_rows in (None, n), "channels must share the same test grid"
         n_rows = n
+        if daily is None:
+            floor_text = f"error floor {floor:.3f}"
+        else:
+            daily_floors[channel] = daily
+            finite = daily[np.isfinite(daily)]    # ACI can close the gate (inf) for a while
+            floor_text = f"error floor {finite.min():.3f} to {finite.max():.3f}, daily"
         print(f"{channel}: {len(detections[channel]):4d} flagged sequences   "
-              f"error floor {floor:.3f}   {time.time() - t:4.0f}s")
+              f"{floor_text}   {time.time() - t:4.0f}s")
 
     # Step 2: a test row is flagged if any channel flags it.
     flags = to_flags(detections.values(), n_rows)
@@ -136,11 +171,14 @@ def main(seed, use_pruning, streaming_start, esa_pruned, own_floor):
     table = pd.DataFrame(rows)
     table.to_csv(f"results/esa_scores_seed{seed}{suffix}.csv", index=False)
     pd.DataFrame(channel_rows).to_csv(f"results/esa_channels_seed{seed}{suffix}.csv", index=False)
+    if drift_floor:
+        np.savez(f"results/esa_dailyfloors_seed{seed}{suffix}.npz", **daily_floors)
 
     print(f"\n{'=' * 78}\nESA-ADB SCORES   seed {seed}   pruning={'on' if use_pruning else 'off'}"
           f"{'   streaming start' if streaming_start else ''}"
           f"{'   ESA error floor 0.007' if esa_pruned else ''}"
-          f"{'   my own error floor' if own_floor else ''}   "
+          f"{'   my own error floor' if own_floor else ''}"
+          f"{f'   {drift_floor} floor (moves daily)' if drift_floor else ''}   "
           f"{(time.time() - started) / 60:.0f} min\n{'=' * 78}")
     print(f"flagged {flags.mean():.2%} of the test period, "
           f"in {table.n_detections[0]} separate detections")
@@ -177,8 +215,10 @@ if __name__ == "__main__":
                         help="use ESA-ADB's error floor of 0.007 (raw units)")
     parser.add_argument("--own-floor", action="store_true",
                         help="use my floors from pick_floor.py")
+    parser.add_argument("--drift-floor", choices=["rolling", "aci"],
+                        help="Milestone 3: a floor that moves with the drift")
     args = parser.parse_args()
-    if args.esa_pruned and args.own_floor:
-        parser.error("pick one floor: --esa-pruned or --own-floor")
+    if sum([args.esa_pruned, args.own_floor, args.drift_floor is not None]) > 1:
+        parser.error("pick one floor: --esa-pruned, --own-floor or --drift-floor")
     main(args.seed, not args.no_prune, args.streaming_start, args.esa_pruned,
-         args.own_floor)
+         args.own_floor, args.drift_floor)

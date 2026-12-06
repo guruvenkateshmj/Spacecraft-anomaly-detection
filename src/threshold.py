@@ -373,6 +373,10 @@ def detect_anomalies(y_test, predicted, channel_id, use_pruning=True,
     telemanom's 0.05. It must be in the same units as the errors, so for
     ESA-ADB's 0.007 on my z-scaled data I pass 0.007 / std.
 
+    It can also be an array with one floor per smoothed error, for my
+    Milestone 3 floors that move over time (src/drift_floor.py). Then each
+    window uses the floor as it stood when its newest values arrived.
+
     Returns the flagged sequences as [start, end] positions in the original
     test file (the +250 at the end shifts them past the steps the model needed
     as history), and the z value each window settled on.
@@ -396,9 +400,17 @@ def detect_anomalies(y_test, predicted, channel_id, use_pruning=True,
     # window_plan uses the config's window size, not the shrunk one, the same
     # as the source does.
     plan = window_plan(n_values, n_windows, streaming_start)
+    floor_moves = np.ndim(min_error_value) > 0      # an array: one floor per error
     for i, (prior_idx, idx, judge_newest) in enumerate(plan):
+        floor = min_error_value
+        if floor_moves:
+            # The first value this window judges: the newest 70, or (first
+            # window) everything from the start. Its floor was worked out
+            # from errors before it only.
+            first_judged = idx - BATCH_SIZE if judge_newest else prior_idx
+            floor = min_error_value[first_judged]
         window = ErrorWindow(smoothed, y_test, prior_idx, idx, i, n_values,
-                             judge_newest, min_error_value)
+                             judge_newest, floor)
 
         window.find_epsilon()
         window.find_epsilon(inverse=True)
