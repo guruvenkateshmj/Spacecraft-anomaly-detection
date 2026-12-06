@@ -4,7 +4,8 @@ I reimplemented NASA JPL's **telemanom** detector (Hundman et al., KDD 2018) in
 PyTorch, checked it against the original code until the outputs matched, and
 used it on two sets of real spacecraft telemetry: NASA's SMAP and MSL
 (Milestone 1), then ESA's Anomaly Detection Benchmark (Milestone 2). On ESA's
-data I then tried two thresholds that adapt to slow drift (Milestone 3).
+data I then tried thresholds that adapt to slow drift, and a vote across
+channels (Milestone 3).
 
 What I found:
 
@@ -20,12 +21,14 @@ What I found:
   of 36 kept). A floor set from normal validation errors keeps two thirds of
   them, but it can't keep up with drift and ends up worse on average (0.59 ±
   0.20).
-- **A floor that follows the drift.** Scaling the floor with the median error
-  of the last 90 days ties ESA's F0.5 (0.733) while finding almost twice as
-  many events. Adaptive conformal inference keeps its alarm-rate guarantee
-  but only reaches 0.50.
+- **A floor that follows the drift, and channels that must agree.** Scaling
+  the floor with the median error of the last 90 days ties ESA's F0.5
+  (0.733) while finding almost twice as many events. Flagging a moment only
+  when at least 2 of the 6 channels agree then takes it to **0.885 ± 0.006**,
+  above ESA's published 0.786, with one false alarm per seed. Adaptive
+  conformal inference keeps its alarm-rate guarantee but does worse.
 
-**Status:** Milestones 1, 2 and 3 done. Open items are at the end.
+**Status:** all three milestones done. Open items are at the end.
 
 ## Results at a glance
 
@@ -36,7 +39,7 @@ the one its benchmark defines.
 |---|---|---|---|
 | Milestone 1 | NASA SMAP + MSL, 82 label rows | precision 79.6%, recall 75.6% | precision 87.5%, recall 80.0% |
 | Milestone 2 | ESA-ADB Mission 1, channels 41–46 | corrected event-wise F0.5 0.733 ± 0.021, recall 0.39 | 0.786, recall 0.42 |
-| Milestone 3 | same, with the rolling floor | corrected event-wise F0.5 0.733 ± 0.084, recall 0.71 | 0.786, recall 0.42 |
+| Milestone 3 | same, rolling floor + 2-of-6 channel vote | corrected event-wise F0.5 0.885 ± 0.006, recall 0.65 | 0.786, recall 0.42 |
 
 ---
 
@@ -423,15 +426,21 @@ So drift is the open problem, and that's what Milestone 3 is for.
   errors. That's the same kind of information ESA used to pick 0.007 by hand,
   and nothing is tuned on the test set.
 - **Three seeds** show the spread, not more.
+- **No first-window masking here.** ESA's test half is one 7-year file. Its
+  first window covers the first 17.5 hours, and the first labelled event
+  starts about 100 days in, so the Milestone 1 mechanism can't affect these
+  results.
 
 ---
 
-## Milestone 3: error floors that move with the drift
+## Milestone 3: moving error floors and channel voting
 
 Milestone 2 ended on drift. A floor set from the validation months has no
 margin: it sits exactly at the largest normal error, and over the test years
-the normal error doesn't stay put. The question here: can a floor that moves
-with the drift fix that, with no labels and no retraining?
+the normal error doesn't stay put. Two questions here: can a floor that
+moves with the drift fix that, with no labels and no retraining? And how
+much is lost by flagging a moment whenever any one of the six channels
+flags it?
 
 ### The drift, measured
 
@@ -499,7 +508,44 @@ Mean ± SD over 3 seeds, anomalies and rare events:
   guaranteed alarm rate isn't the same thing as few false alarms.
 - **Combining the channels costs precision.** Scored on its own, each channel
   lands at 0.72–0.89 with the rolling floor, mostly above the combined score:
-  flagging when any of the 6 channels flags adds up their false alarms.
+  flagging when any of the 6 channels flags adds up their false alarms. The
+  next section fixes that.
+
+### Channel voting
+
+`vote_esa.py` flags a moment only when at least K of the 6 channels flag it.
+It only recombines the saved detections (no new detection, about 10
+seconds), and K = 1, the old "any channel" rule, reproduces every earlier
+score exactly. K = 2, the smallest step away from "any channel", was fixed
+before looking.
+
+| Mean ± SD, 3 seeds, K = 2 | Corrected precision | Recall | F0.5 | False positives | Anomalies found (of 29) | Rare events found (of 36) |
+|---|---|---|---|---|---|---|
+| telemanom's 0.05 | 0.791 | 0.744 | 0.781 ± 0.069 | 13.0 | 25.0 | 23.3 |
+| ESA's 0.007 | 0.920 | 0.359 | 0.701 ± 0.008 | 2.0 | 23.0 | 0.3 |
+| Static (Milestone 2) | 0.942 | 0.677 | 0.874 ± 0.011 | 2.7 | 25.0 | 19.0 |
+| **Rolling (Milestone 3)** | **0.976** | 0.646 | **0.885 ± 0.006** | **1.0** | **25.0** | 17.0 |
+| ACI (Milestone 3) | 0.950 | 0.585 | 0.844 ± 0.015 | 2.0 | 25.0 | 13.0 |
+| *ESA paper, Telemanom-ESA-Pruned* | *0.999* | *0.424* | *0.786* | | | |
+
+![F0.5 of every floor, any channel vs 2 of 6 agree](figures/esa_voting.png)
+
+- **The rolling floor with a 2-of-6 vote is the best detector in this
+  project.** F0.5 0.885 ± 0.006 (seeds: 0.879, 0.891, 0.885), one false alarm
+  per seed, 25 of 29 anomalies and 17 of 36 rare events. On anomalies alone it
+  scores 0.939, above ESA's floor (0.920).
+- **Why it works:** real events on this subset tend to show up on several
+  related channels at once, while a false alarm is usually one channel's
+  noise. Asking for agreement keeps the first and drops the second.
+- **ESA's floor is the exception.** Its detections are so sparse that two
+  channels rarely fire together, so the vote only removes hits (0.733 →
+  0.701).
+- **The vote matters more than the floor.** With K = 2 the static, rolling
+  and ACI floors all land between 0.84 and 0.89, and even telemanom's
+  original 0.05 floor jumps from 0.196 to 0.781. K = 2 is the best K for the
+  three floors from this project; telemanom's 0.05 does best at K = 3
+  (0.879). Beyond that the scores fall off slowly (all K from 1 to 6 are in
+  `results/esa_voting.csv`).
 
 ### Limitations
 
@@ -515,6 +561,9 @@ Mean ± SD over 3 seeds, anomalies and rare events:
   from one machine.
 - **2009.** The large unlabelled excursion drags the moving floors up for
   months afterwards (the bump in the blue line in mid-2009).
+- **The vote changes what the output is:** one alarm for the six channels
+  together, not one per channel. ESA's channel-aware scores, which ask which
+  channel is anomalous, would judge it differently, and I don't compute them.
 - **Three seeds, one metric,** as in Milestone 2.
 
 ---
@@ -549,6 +598,7 @@ compare_seed0.py   checks that retraining seed 0 reproduces it exactly
 seeds_esa.sh       ESA seeds 1 and 2, trained and scored
 own_floor.sh       my floor for all 3 seeds (retrains seed 0 first)
 drift_floor.sh     both moving floors for all 3 seeds
+vote_esa.py        channel voting: flag only when K of the 6 channels agree
 results/           every result CSV the figures and tables come from
 verify_against_original/   the checks against telemanom's and ESA-ADB's code
 ```
@@ -587,6 +637,7 @@ python pick_floor.py --seed 0               # my floor, from the validation mont
 python score_esa.py --seed 0 --own-floor    # scored with my floor
 python score_esa.py --seed 0 --drift-floor rolling   # Milestone 3
 python score_esa.py --seed 0 --drift-floor aci
+python vote_esa.py                          # channel voting, ~10 s, once every floor is scored
 python make_figures_esa.py                  # the figures, once all 3 seeds are scored
 ```
 
@@ -605,8 +656,8 @@ python make_figures_esa.py                  # the figures, once all 3 seeds are 
 
 ## What's next
 
-- **Channel voting.** Flag a moment only when 2 or more of the 6 channels
-  agree, since "any channel" adds up their false alarms.
+- ESA's channel-aware scores, to see what the vote costs when the question is
+  which channel is anomalous.
 - What the large 2009 excursion is, and whether it should count as an event.
-- Which anomalies every ESA seed misses, like Milestone 1's stability analysis.
-- Whether first-window masking shows up on ESA's data too.
+- Which 4 anomalies the best detector misses, and whether they're the same 4
+  in every seed.

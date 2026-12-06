@@ -16,6 +16,10 @@ broke down):
 It also needs predictions_esa/channel_42_seed1.npz and the --drift-floor
 results for seed 1 (drift_floor.sh).
 
+and the channel-voting figure, from results/esa_voting.csv (vote_esa.py):
+    figures/esa_voting.png        F0.5 of every floor with "any channel" vs
+                                  "at least 2 of 6 channels agree"
+
 Same style as make_figures.py (I import its colours and settings): blue for
 what I measured, grey for ESA's published numbers, orange only for a second
 series.
@@ -205,12 +209,46 @@ def fig_drift_floor(channel="channel_42", seed=1):
     save(fig, "esa_drift_floor.png")
 
 
+def fig_voting():
+    """Every floor scored two ways: any channel (K = 1) vs 2 of 6 agree (K = 2)."""
+    voting = pd.read_csv("results/esa_voting.csv")
+    floors = list(voting.floor.unique())
+    x = np.arange(len(floors))
+    width = 0.36
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.4))
+    for offset, k, colour, name in [(-width / 2, 1, ORANGE, "any channel flags (K = 1)"),
+                                    (width / 2, 2, BLUE, "at least 2 of 6 agree (K = 2)")]:
+        f05 = voting[voting.k == k].groupby("floor", sort=False)["F0.5"]
+        mean, low, high = f05.mean()[floors], f05.min()[floors], f05.max()[floors]
+        ax.bar(x + offset, mean, width - 0.03, color=colour, edgecolor="white", linewidth=2,
+               label=name)
+        # Spread over the 3 seeds (lowest to highest), then the mean above it.
+        ax.errorbar(x + offset, mean, yerr=[mean - low, high - mean], fmt="none",
+                    ecolor=INK, capsize=3, lw=1)
+        for xi, m, h in zip(x + offset, mean, high):
+            # White behind the number so the dashed line doesn't run through it.
+            ax.text(xi, h + 0.02, f"{m:.3f}", ha="center", fontsize=8.5, color=INK,
+                    bbox={"facecolor": "white", "edgecolor": "none", "pad": 1})
+
+    ax.axhline(ESA_PRUNED, color=GREY, lw=1.5, ls="--", zorder=0,
+               label=f"ESA, Telemanom-ESA-Pruned ({ESA_PRUNED})")
+    ax.set_xticks(x, [f.replace(" (", "\n(") for f in floors])
+    ax.set_ylim(0, 1.18)
+    ax.set_ylabel("F0.5 (mean of 3 seeds)")
+    ax.grid(axis="x", visible=False)
+    ax.legend(loc="upper left", ncol=2)
+    ax.set_title("Requiring 2 of 6 channels to agree lifts every floor except ESA's", loc="left")
+    save(fig, "esa_voting.png")
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     scores = load_scores()
     fig_floors(scores)
     fig_rare_events(scores)
     fig_drift_floor()
+    fig_voting()
 
 
 if __name__ == "__main__":
