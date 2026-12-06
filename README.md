@@ -571,37 +571,49 @@ before looking.
 ## Repository layout
 
 ```
-src/
-  data.py          load a channel, labels per CSV row
-  windows.py       250-step windows, 10-step targets, shuffled split
-  model.py         2-layer LSTM (80 units), Keras-style init
-  threshold.py     port of telemanom's errors.py (+ my --streaming-start option)
-  scoring.py       port of detector.py's scoring
-  baselines.py     z-score and min/max baselines
-  esa_data.py      ESA-ADB loader: 30 s grid, labels, split, scaling
-  esa_scoring.py   ESA-ADB's corrected event-wise metric
-  drift_floor.py   Milestone 3: the rolling and ACI floors
-train.py           train one channel, save predictions
-run_all.py         train all 81 channels, detect, score all 82 rows
-run_baselines.py   the two baselines
-plot_channel.py    telemetry / error / threshold plot for one channel
-truncate_test.py   the first-window experiment
-sweep_history.py   the streaming-start sweep
-make_figures.py    every Milestone 1 figure in this README, from results/
-make_figures_esa.py   the Milestone 2 and 3 figures, from results/
-esa_check.py       summary of the loaded ESA data
-train_esa.py       train channels 41-46 with sampled epochs
-score_esa.py       detect, combine channels, score (--esa-pruned, --own-floor,
-                   --drift-floor rolling|aci)
-pick_floor.py      my error floor, from the validation months
-compare_seed0.py   checks that retraining seed 0 reproduces it exactly
-seeds_esa.sh       ESA seeds 1 and 2, trained and scored
-own_floor.sh       my floor for all 3 seeds (retrains seed 0 first)
-drift_floor.sh     both moving floors for all 3 seeds
-vote_esa.py        channel voting: flag only when K of the 6 channels agree
-results/           every result CSV the figures and tables come from
-verify_against_original/   the checks against telemanom's and ESA-ADB's code
+src/                     code shared by everything
+  data.py                NASA loader: a channel, labels per CSV row
+  windows.py             250-step windows, 10-step targets, shuffled split
+  model.py               2-layer LSTM (80 units), Keras-style init
+  threshold.py           port of telemanom's errors.py (+ my options)
+  scoring.py             port of detector.py's scoring
+  baselines.py           z-score and min/max baselines
+  esa_data.py            ESA-ADB loader: 30 s grid, labels, split, scaling
+  esa_scoring.py         ESA-ADB's corrected event-wise metric
+  drift_floor.py         Milestone 3: the rolling and ACI floors
+
+nasa/                    Milestone 1: NASA SMAP and MSL
+  train.py               train one channel, save predictions
+  run_all.py             train all 81 channels, detect, score all 82 rows
+  run_baselines.py       the two baselines
+  detect.py              detections for one channel in detail
+  plot_channel.py        telemetry / error / threshold plot for one channel
+  truncate_test.py       the first-window experiment
+  sweep_history.py       the streaming-start sweep
+  make_figures.py        every Milestone 1 figure
+  explore_channel.py     my first look at the data
+  compare_scaling.py       (figures/P-1_overview.png, P-1_scaling.png)
+
+esa/                     Milestones 2 and 3: ESA-ADB Mission 1
+  esa_check.py           summary of the loaded ESA data
+  train_esa.py           train channels 41-46 with sampled epochs
+  score_esa.py           detect, combine channels, score
+                         (--esa-pruned, --own-floor, --drift-floor rolling|aci)
+  pick_floor.py          my error floor, from the validation months
+  compare_seed0.py       checks that retraining seed 0 reproduces it exactly
+  vote_esa.py            channel voting: flag only when K of the 6 channels agree
+  make_figures_esa.py    the Milestone 2 and 3 figures
+  seeds_esa.sh           seeds 1 and 2, trained and scored
+  own_floor.sh           my floor for all 3 seeds (retrains seed 0 first)
+  drift_floor.sh         both moving floors for all 3 seeds
+
+verify_against_original/ the checks against telemanom's and ESA-ADB's code
+figures/                 every figure in this README
+results/                 every result file the figures and tables come from
 ```
+
+Every script runs from the project folder as a module, for example
+`python -m esa.score_esa --seed 0`, so it can find `src/`.
 
 ## Running it
 
@@ -612,13 +624,13 @@ pip install -r requirements.txt
 # repo's README) and put them so that data/train, data/test and
 # data/labeled_anomalies.csv exist
 
-python run_all.py --seed 0                    # ~75 min on my MacBook
-python run_all.py --seed 0 --no-prune         # reuses the trained models
-python run_all.py --seed 0 --streaming-start  # my first-window variant
-python plot_channel.py --channel T-9
-python truncate_test.py
-python sweep_history.py
-python make_figures.py
+python -m nasa.run_all --seed 0                    # ~75 min on my MacBook
+python -m nasa.run_all --seed 0 --no-prune         # reuses the trained models
+python -m nasa.run_all --seed 0 --streaming-start  # my first-window variant
+python -m nasa.plot_channel --channel T-9
+python -m nasa.truncate_test
+python -m nasa.sweep_history
+python -m nasa.make_figures
 ```
 
 Detection only needs the saved predictions, so everything after the first
@@ -629,16 +641,16 @@ For Milestone 2, download the ESA Anomalies Dataset from Zenodo
 `ESA-Mission1` so that `data/esa/ESA-Mission1/` exists.
 
 ```
-python esa_check.py                         # what got loaded
-python train_esa.py --seed 0                # ~4.5 h on my MacBook
-python score_esa.py --seed 0                # telemanom's error floor
-python score_esa.py --seed 0 --esa-pruned   # ESA's floor, ~11 min, no retraining
-python pick_floor.py --seed 0               # my floor, from the validation months
-python score_esa.py --seed 0 --own-floor    # scored with my floor
-python score_esa.py --seed 0 --drift-floor rolling   # Milestone 3
-python score_esa.py --seed 0 --drift-floor aci
-python vote_esa.py                          # channel voting, ~10 s, once every floor is scored
-python make_figures_esa.py                  # the figures, once all 3 seeds are scored
+python -m esa.esa_check                         # what got loaded
+python -m esa.train_esa --seed 0                # ~4.5 h on my MacBook
+python -m esa.score_esa --seed 0                # telemanom's error floor
+python -m esa.score_esa --seed 0 --esa-pruned   # ESA's floor, ~11 min, no retraining
+python -m esa.pick_floor --seed 0               # my floor, from the validation months
+python -m esa.score_esa --seed 0 --own-floor    # scored with my floor
+python -m esa.score_esa --seed 0 --drift-floor rolling   # Milestone 3
+python -m esa.score_esa --seed 0 --drift-floor aci
+python -m esa.vote_esa                          # channel voting, ~10 s, once every floor is scored
+python -m esa.make_figures_esa                  # the figures, once all 3 seeds are scored
 ```
 
 ## References

@@ -28,8 +28,8 @@ Writes results/esa_floors_seed<n>.csv with, per channel, my floor in z-units
 and in raw units, and ESA's 0.007 converted to z-units for comparison.
 
 Usage:
-    python pick_floor.py --seed 1
-    python score_esa.py --seed 1 --own-floor
+    python -m esa.pick_floor --seed 1
+    python -m esa.score_esa --seed 1 --own-floor
 """
 
 import argparse

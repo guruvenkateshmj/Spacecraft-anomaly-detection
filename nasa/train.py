@@ -27,7 +27,7 @@ method='first' takes, for each time step, the newest prediction made for it,
 and that's always column 0 of that row. So predicted = output[:, 0].
 
 Usage:
-    python train.py --channel F-5
+    python -m nasa.train --channel F-5
 """
 
 import argparse

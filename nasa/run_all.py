@@ -16,10 +16,10 @@ Writes:
     (plus _noprune at the end for the pruning ablation)
 
 Usage:
-    python run_all.py --limit 3     # quick timing check
-    python run_all.py               # the real run
-    python run_all.py --no-prune    # ablation, reuses the trained models
-    python run_all.py --seed 1 --streaming-start   # my first-window fix
+    python -m nasa.run_all --limit 3     # quick timing check
+    python -m nasa.run_all               # the real run
+    python -m nasa.run_all --no-prune    # ablation, reuses the trained models
+    python -m nasa.run_all --seed 1 --streaming-start   # my first-window fix
 """
 
 import argparse
@@ -31,7 +31,7 @@ import pandas as pd
 from src.data import channel_ids, label_rows
 from src.scoring import detected_flags, precision_recall_f, score
 from src.threshold import detect_anomalies
-from train import PREDICTION_DIR, TooShort, main as train_channel
+from nasa.train import PREDICTION_DIR, TooShort, main as train_channel
 
 
 def prediction_path(channel, scaling, seed):

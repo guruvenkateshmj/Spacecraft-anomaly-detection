@@ -18,14 +18,14 @@ Writes:
     results/esa_dailyfloors_seed<n><suffix>.npz  with --drift-floor: the floor per day
 
 Usage:
-    python score_esa.py                     # seed 0, pruning on
-    python score_esa.py --no-prune
-    python score_esa.py --streaming-start   # my first-window variant from Milestone 1
-    python score_esa.py --esa-pruned        # ESA-ADB's error floor of 0.007 (see below)
-    python score_esa.py --seed 1 --own-floor   # my floor from the validation months
+    python -m esa.score_esa                     # seed 0, pruning on
+    python -m esa.score_esa --no-prune
+    python -m esa.score_esa --streaming-start   # my first-window variant from Milestone 1
+    python -m esa.score_esa --esa-pruned        # ESA-ADB's error floor of 0.007 (see below)
+    python -m esa.score_esa --seed 1 --own-floor   # my floor from the validation months
                                                # (run pick_floor.py --seed 1 first)
-    python score_esa.py --seed 1 --drift-floor rolling   # Milestone 3: floors that
-    python score_esa.py --seed 1 --drift-floor aci       # move with the drift
+    python -m esa.score_esa --seed 1 --drift-floor rolling   # Milestone 3: floors that
+    python -m esa.score_esa --seed 1 --drift-floor aci       # move with the drift
 """
 
 import argparse

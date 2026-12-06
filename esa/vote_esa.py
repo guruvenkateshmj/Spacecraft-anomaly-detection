@@ -19,7 +19,7 @@ five floors and three seeds, so it takes a few minutes.
 Writes results/esa_voting.csv, one row per floor, seed and K.
 
 Usage:
-    python vote_esa.py
+    python -m esa.vote_esa
 """
 
 import numpy as np

@@ -7,7 +7,7 @@ I run this to answer four questions about a channel:
     4. Does the "normal" training data actually look normal?
 
 Usage:
-    python explore_channel.py P-1
+    python -m nasa.explore_channel P-1
 """
 
 import sys
@@ -86,5 +86,5 @@ def main(channel_id):
 
 
 if __name__ == "__main__":
-    # Default to P-1 so I can just type `python explore_channel.py`.
+    # Default to P-1 so I can just type `python -m nasa.explore_channel`.
     main(sys.argv[1] if len(sys.argv) > 1 else "P-1")

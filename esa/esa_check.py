@@ -13,7 +13,7 @@ Things I want to see:
     - a sensible number of test events per channel
 
 Usage:
-    python esa_check.py
+    python -m esa.esa_check
 """
 
 import time

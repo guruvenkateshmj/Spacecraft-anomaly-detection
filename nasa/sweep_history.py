@@ -14,8 +14,8 @@ Nothing is retrained. It only re-runs detection on the saved predictions,
 the same way run_all.py does: one detection per channel, scored per CSV row.
 
 Usage:
-    python sweep_history.py
-    python sweep_history.py --histories 500 1000 --seeds 0
+    python -m nasa.sweep_history
+    python -m nasa.sweep_history --histories 500 1000 --seeds 0
 """
 
 import argparse
@@ -26,7 +26,7 @@ import pandas as pd
 import src.threshold as threshold
 from src.data import label_rows
 from src.scoring import precision_recall_f, score
-from train import PREDICTION_DIR
+from nasa.train import PREDICTION_DIR
 
 
 def score_setting(seed, rows):

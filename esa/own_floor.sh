@@ -9,15 +9,15 @@
 # about 25 minutes.
 #
 # Run it from the project folder with the venv on:
-#   nohup caffeinate -i sh own_floor.sh > own_floor.log 2>&1 &
+#   nohup caffeinate -i sh esa/own_floor.sh > own_floor.log 2>&1 &
 #   tail -f own_floor.log
 
 set -e    # stop at the first error instead of carrying on
 
 # 1. Seeds 1 and 2 already have validation predictions: floors, then scores.
 for seed in 1 2; do
-    python -u pick_floor.py --seed $seed
-    python -u score_esa.py --seed $seed --own-floor
+    python -u -m esa.pick_floor --seed $seed
+    python -u -m esa.score_esa --seed $seed --own-floor
 done
 
 # 2. Seed 0: back up the first predictions (only once, so running this
@@ -27,14 +27,14 @@ for f in predictions_esa/channel_4?_seed0.npz; do
     backup=predictions_esa/seed0_original/$(basename "$f")
     [ -f "$backup" ] || cp "$f" "$backup"
 done
-python -u train_esa.py --seed 0 --retrain
-python -u compare_seed0.py
+python -u -m esa.train_esa --seed 0 --retrain
+python -u -m esa.compare_seed0
 
 # 3. Seed 0 scored with all three floors, so every seed-0 number comes from
 #    the same model.
-python -u pick_floor.py --seed 0
-python -u score_esa.py --seed 0
-python -u score_esa.py --seed 0 --esa-pruned
-python -u score_esa.py --seed 0 --own-floor
+python -u -m esa.pick_floor --seed 0
+python -u -m esa.score_esa --seed 0
+python -u -m esa.score_esa --seed 0 --esa-pruned
+python -u -m esa.score_esa --seed 0 --own-floor
 
 echo "own floor: all 3 seeds finished"

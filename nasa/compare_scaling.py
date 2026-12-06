@@ -14,7 +14,7 @@ min and max. Both come from the middle of the data, so a few extreme values
 barely move them. That's what "robust" means here.
 
 Usage:
-    python compare_scaling.py P-1
+    python -m nasa.compare_scaling P-1
 """
 
 import sys

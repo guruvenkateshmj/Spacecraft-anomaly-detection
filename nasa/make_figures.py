@@ -1,7 +1,7 @@
 """All the README figures, built from my saved result files.
 
 Run it from the project folder after the experiments:
-    python make_figures.py
+    python -m nasa.make_figures
 
 It reads these files (all written by earlier scripts):
     results/faithful_rows_seed0/1/2.csv + _anomalies_  faithful run, 3 seeds (run_all.py)

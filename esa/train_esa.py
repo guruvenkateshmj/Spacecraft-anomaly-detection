@@ -45,9 +45,9 @@ saves: at 7.36 million rows that table would be ~300 MB per file. It's
 rebuilt in a second with src.windows.test_targets when detection needs it.
 
 Usage:
-    python train_esa.py --quick          # 2-minute end-to-end check, channel 41
-    python train_esa.py                  # all six channels, seed 0 (overnight)
-    python train_esa.py --seed 1
+    python -m esa.train_esa --quick          # 2-minute end-to-end check, channel 41
+    python -m esa.train_esa                  # all six channels, seed 0 (overnight)
+    python -m esa.train_esa --seed 1
 """
 
 import argparse

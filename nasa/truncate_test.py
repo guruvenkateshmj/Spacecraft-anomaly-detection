@@ -30,8 +30,8 @@ I score recall only. Precision isn't comparable here: a shorter piece has
 less room for false alarms just because it's shorter.
 
 Usage:
-    python truncate_test.py
-    python truncate_test.py --seeds 0
+    python -m nasa.truncate_test
+    python -m nasa.truncate_test --seeds 0
 """
 
 import argparse
@@ -42,7 +42,7 @@ import pandas as pd
 from src.data import label_rows
 from src.scoring import detected_flags, overlaps
 from src.threshold import L_S, detect_anomalies
-from train import PREDICTION_DIR
+from nasa.train import PREDICTION_DIR
 
 LENGTHS = [None, 4000, 2000]     # None = the full file
 MAX_ANOMALY_LENGTH = 1000

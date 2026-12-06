@@ -11,7 +11,7 @@ I split the results three ways, because the breakdown is the interesting part:
     - by whether the channel's normal telemetry is flat
 
 Usage:
-    python run_baselines.py
+    python -m nasa.run_baselines
 """
 
 import numpy as np

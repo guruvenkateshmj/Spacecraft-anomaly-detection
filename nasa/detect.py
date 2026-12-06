@@ -8,8 +8,8 @@ detect_anomalies adds the 250-step offset itself, like the original - so
 there's nothing to shift here.
 
 Usage:
-    python detect.py --channel P-1
-    python detect.py --channel F-5 --no-prune
+    python -m nasa.detect --channel P-1
+    python -m nasa.detect --channel F-5 --no-prune
 """
 
 import argparse
@@ -18,7 +18,7 @@ import numpy as np
 
 from src.scoring import precision_recall_f, score
 from src.threshold import detect_anomalies
-from train import PREDICTION_DIR
+from nasa.train import PREDICTION_DIR
 
 
 def main(channel, scaling, seed, use_pruning):

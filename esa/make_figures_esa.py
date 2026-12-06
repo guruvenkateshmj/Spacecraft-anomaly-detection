@@ -1,7 +1,7 @@
 """The two Milestone 2 figures, built from my saved ESA-ADB scores.
 
 Run it from the project folder after the ESA runs:
-    python make_figures_esa.py
+    python -m esa.make_figures_esa
 
 It reads results/esa_scores_seed<n><floor>.csv for seeds 0, 1, 2 and the
 three error floors (score_esa.py writes them), and writes two PNGs:
@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 import portion as P
 
-from make_figures import AQUA, BLUE, GREY, INK, INK_SOFT, ORANGE, OUT, save
+from nasa.make_figures import AQUA, BLUE, GREY, INK, INK_SOFT, ORANGE, OUT, save
 from src.drift_floor import daily_max
 from src.esa_data import ESA_CHANNELS, STEP, load_esa_channel
 from src.esa_scoring import detection_intervals, test_labels

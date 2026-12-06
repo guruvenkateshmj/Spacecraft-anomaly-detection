@@ -13,8 +13,8 @@ The error and the predictions start at step 250, because the model needs
 250 steps of history before it can predict anything.
 
 Usage:
-    python plot_channel.py --channel F-1
-    python plot_channel.py --channel T-9 --seed 2
+    python -m nasa.plot_channel --channel F-1
+    python -m nasa.plot_channel --channel T-9 --seed 2
 """
 
 import argparse
@@ -26,7 +26,7 @@ import numpy as np
 from src.scoring import score
 from src.threshold import (BATCH_SIZE, L_S, WINDOW_SIZE, detect_anomalies,
                            smooth_errors)
-from train import PREDICTION_DIR
+from nasa.train import PREDICTION_DIR
 
 
 def shade(ax, sequences, colour, label):
