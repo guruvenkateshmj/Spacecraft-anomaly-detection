@@ -3,7 +3,8 @@
 I reimplemented NASA JPL's **telemanom** detector (Hundman et al., KDD 2018) in
 PyTorch, checked it against the original code until the outputs matched, and
 used it on two sets of real spacecraft telemetry: NASA's SMAP and MSL
-(Milestone 1), then ESA's Anomaly Detection Benchmark (Milestone 2).
+(Milestone 1), then ESA's Anomaly Detection Benchmark (Milestone 2). On ESA's
+data I then tried two thresholds that adapt to slow drift (Milestone 3).
 
 What I found:
 
@@ -19,8 +20,12 @@ What I found:
   of 36 kept). A floor set from normal validation errors keeps two thirds of
   them, but it can't keep up with drift and ends up worse on average (0.59 ±
   0.20).
+- **A floor that follows the drift.** Scaling the floor with the median error
+  of the last 90 days ties ESA's F0.5 (0.733) while finding almost twice as
+  many events. Adaptive conformal inference keeps its alarm-rate guarantee
+  but only reaches 0.50.
 
-**Status:** Milestones 1 and 2 done. Open items are at the end.
+**Status:** Milestones 1, 2 and 3 done. Open items are at the end.
 
 ## Results at a glance
 
@@ -30,7 +35,8 @@ the one its benchmark defines.
 | | Data | This port | Published |
 |---|---|---|---|
 | Milestone 1 | NASA SMAP + MSL, 82 label rows | precision 79.6%, recall 75.6% | precision 87.5%, recall 80.0% |
-| Milestone 2 | ESA-ADB Mission 1, channels 41–46 | corrected event-wise F0.5 0.733 ± 0.021 | 0.786 |
+| Milestone 2 | ESA-ADB Mission 1, channels 41–46 | corrected event-wise F0.5 0.733 ± 0.021, recall 0.39 | 0.786, recall 0.42 |
+| Milestone 3 | same, with the rolling floor | corrected event-wise F0.5 0.733 ± 0.084, recall 0.71 | 0.786, recall 0.42 |
 
 ---
 
@@ -420,6 +426,99 @@ So drift is the open problem, and that's what Milestone 3 is for.
 
 ---
 
+## Milestone 3: error floors that move with the drift
+
+Milestone 2 ended on drift. A floor set from the validation months has no
+margin: it sits exactly at the largest normal error, and over the test years
+the normal error doesn't stay put. The question here: can a floor that moves
+with the drift fix that, with no labels and no retraining?
+
+### The drift, measured
+
+I compared the normal test error (events and the 565 rows after each left
+out) with each seed's static floor, year by year:
+
+| Normal error ÷ static floor, mean of 3 seeds | 2007 | 2008 | 2010 | 2011 | 2012 | 2013 |
+|---|---|---|---|---|---|---|
+| Median, channel 44 | 0.73 | 0.72 | 0.84 | 0.84 | 0.82 | 0.72 |
+| Largest, channel 43 | 0.98 | 1.03 | 1.18 | 1.17 | 1.22 | 0.98 |
+
+Every channel follows the same slow wave: up 10–30% in 2010–2012, back down
+in 2013. Depending on the seed, the largest normal error goes over the static
+floor in 20 to 29 of the 42 channel-years. (2009 is left out of the table: a
+large unlabelled excursion pushes the error to 8–15 times the floor there.)
+
+### Two floors that move
+
+Both start from the Milestone 2 floor and are updated once a day, using only
+errors from before that day (`src/drift_floor.py`, `score_esa.py
+--drift-floor`):
+
+| | How the floor is set each day | Settings, fixed before scoring |
+|---|---|---|
+| **A: rolling** | the validation ratio of floor to median error, times the median error of the last 90 days | 90 days |
+| **B: adaptive conformal (ACI)** | a quantile of the daily largest errors of the last 90 days, with the quantile level nudged every day so the floor gets crossed on a fixed share of days (Gibbs & Candès, 2021) | 90 days, γ = 0.005, target = share of validation days above the floor (2–4%) |
+
+The median ignores rare events but follows a slow rise of all normal errors.
+ACI's daily update is α ← α + γ(target − crossed): a crossed day pushes the
+floor up, a quiet day lets it down a little. Gibbs & Candès prove that the
+long-run share of crossed days stays close to the target whatever the data
+does, drift included.
+
+### Results
+
+Mean ± SD over 3 seeds, anomalies and rare events:
+
+| Floor | Seed 0 | Seed 1 | Seed 2 | F0.5 | Recall | False positives | Rare events found (of 36) |
+|---|---|---|---|---|---|---|---|
+| ESA's 0.007 | 0.739 | 0.710 | 0.751 | **0.733 ± 0.021** | 0.385 ± 0.015 | **1.3** | 1.0 |
+| Static (Milestone 2) | 0.551 | 0.410 | 0.809 | 0.590 ± 0.203 | 0.754 ± 0.046 | 46 | 23.7 |
+| **A: rolling** | 0.676 | 0.693 | **0.830** | **0.733 ± 0.084** | **0.708 ± 0.053** | 16 | **21.0** |
+| B: ACI | 0.468 | 0.512 | 0.519 | 0.500 ± 0.027 | 0.682 ± 0.009 | 50 | 19.0 |
+
+![Channel 42, seed 1: daily largest error with the three floors, and false alarms per year](figures/esa_drift_floor.png)
+
+### What it means
+
+- **The drift explanation holds.** Letting the floor follow the drift cuts
+  false positives from 46 to 16 and the seed spread from 0.20 to 0.08. Every
+  seed improves, seed 1 the most (0.41 → 0.69). On channel 42 of seed 1, in
+  the figure, 30 of the static floor's 38 false alarms fall in 2011–2012; the
+  rolling floor gives 5 there.
+- **Rolling ties ESA on F0.5, as a different detector.** ESA's floor raises
+  about 1 false alarm but finds 39% of the events and almost no rare events.
+  The rolling floor finds 71%, including 21 of the 36 rare events, for about
+  16 false alarms. On anomalies alone ESA's floor is far ahead (0.920 vs
+  0.651). Which one is better depends on whether operators want the rare
+  events reported.
+- **ACI keeps its promise and still loses.** On every channel the floor is
+  crossed within 0.2 percentage points of its target. But the guarantee is
+  about how often the floor is crossed, not why. In quiet stretches ACI
+  lowers the floor until normal data uses up the budget, and after a big
+  error it jumps up and stays high (the orange spikes in the figure). A
+  guaranteed alarm rate isn't the same thing as few false alarms.
+- **Combining the channels costs precision.** Scored on its own, each channel
+  lands at 0.72–0.89 with the rolling floor, mostly above the combined score:
+  flagging when any of the 6 channels flags adds up their false alarms.
+
+### Limitations
+
+- **Settings were fixed in advance, not tuned.** The 90 days, the median,
+  γ = 0.005 and ACI's target were all set before scoring. I haven't tried
+  others, so neither floor is necessarily at its best, and tuning them on the
+  test set would defeat the point.
+- **ACI sits on a knife edge.** Its target counts validation days strictly
+  above the floor, and the day holding the floor's own maximum sits exactly
+  on it. Recomputing the errors with a different pandas version moved that
+  day a hair above the floor on 4 channels, raised the target by one day in
+  91 and changed seed 1's F0.5 from 0.512 to 0.434. Every number here comes
+  from one machine.
+- **2009.** The large unlabelled excursion drags the moving floors up for
+  months afterwards (the bump in the blue line in mid-2009).
+- **Three seeds, one metric,** as in Milestone 2.
+
+---
+
 ## Repository layout
 
 ```
@@ -432,6 +531,7 @@ src/
   baselines.py     z-score and min/max baselines
   esa_data.py      ESA-ADB loader: 30 s grid, labels, split, scaling
   esa_scoring.py   ESA-ADB's corrected event-wise metric
+  drift_floor.py   Milestone 3: the rolling and ACI floors
 train.py           train one channel, save predictions
 run_all.py         train all 81 channels, detect, score all 82 rows
 run_baselines.py   the two baselines
@@ -439,14 +539,16 @@ plot_channel.py    telemetry / error / threshold plot for one channel
 truncate_test.py   the first-window experiment
 sweep_history.py   the streaming-start sweep
 make_figures.py    every Milestone 1 figure in this README, from results/
-make_figures_esa.py   the two Milestone 2 figures, from results/
+make_figures_esa.py   the Milestone 2 and 3 figures, from results/
 esa_check.py       summary of the loaded ESA data
 train_esa.py       train channels 41-46 with sampled epochs
-score_esa.py       detect, combine channels, score (--esa-pruned, --own-floor)
+score_esa.py       detect, combine channels, score (--esa-pruned, --own-floor,
+                   --drift-floor rolling|aci)
 pick_floor.py      my error floor, from the validation months
 compare_seed0.py   checks that retraining seed 0 reproduces it exactly
 seeds_esa.sh       ESA seeds 1 and 2, trained and scored
 own_floor.sh       my floor for all 3 seeds (retrains seed 0 first)
+drift_floor.sh     both moving floors for all 3 seeds
 results/           every result CSV the figures and tables come from
 verify_against_original/   the checks against telemanom's and ESA-ADB's code
 ```
@@ -483,7 +585,9 @@ python score_esa.py --seed 0                # telemanom's error floor
 python score_esa.py --seed 0 --esa-pruned   # ESA's floor, ~11 min, no retraining
 python pick_floor.py --seed 0               # my floor, from the validation months
 python score_esa.py --seed 0 --own-floor    # scored with my floor
-python make_figures_esa.py                  # the two figures, once all 3 seeds are scored
+python score_esa.py --seed 0 --drift-floor rolling   # Milestone 3
+python score_esa.py --seed 0 --drift-floor aci
+python make_figures_esa.py                  # the figures, once all 3 seeds are scored
 ```
 
 ## References
@@ -496,12 +600,13 @@ python make_figures_esa.py                  # the two figures, once all 3 seeds 
 - K. Kotowski, C. Haskamp, et al. *European Space Agency Benchmark for
   Anomaly Detection in Satellite Telemetry.* arXiv:2406.17826, 2024.
   Code: github.com/kplabs-pl/ESA-ADB
+- I. Gibbs, E. Candès. *Adaptive Conformal Inference Under Distribution
+  Shift.* NeurIPS 2021.
 
 ## What's next
 
-- **Milestone 3: thresholds that keep up with drift.** A floor at the noise
-  level would be the better detector if it could follow the slow rise in
-  normal error over the years. That's the target for uncertainty-aware
-  thresholding.
+- **Channel voting.** Flag a moment only when 2 or more of the 6 channels
+  agree, since "any channel" adds up their false alarms.
+- What the large 2009 excursion is, and whether it should count as an event.
 - Which anomalies every ESA seed misses, like Milestone 1's stability analysis.
 - Whether first-window masking shows up on ESA's data too.

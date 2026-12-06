@@ -8,6 +8,14 @@ three error floors (score_esa.py writes them), and writes two PNGs:
     figures/esa_floors.png        F0.5 per seed for each floor
     figures/esa_rare_events.png   anomalies vs rare events kept by each floor
 
+plus the Milestone 3 figure, for channel 42 seed 1 (where my static floor
+broke down):
+    figures/esa_drift_floor.png   the daily largest error over 7 years with the
+                                  static, rolling and ACI floors on top, and the
+                                  false alarms each floor gave per year
+It also needs predictions_esa/channel_42_seed1.npz and the --drift-floor
+results for seed 1 (drift_floor.sh).
+
 Same style as make_figures.py (I import its colours and settings): blue for
 what I measured, grey for ESA's published numbers, orange only for a second
 series.
@@ -16,8 +24,14 @@ series.
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import portion as P
 
-from make_figures import BLUE, GREY, INK, INK_SOFT, ORANGE, OUT, save
+from make_figures import AQUA, BLUE, GREY, INK, INK_SOFT, ORANGE, OUT, save
+from src.drift_floor import daily_max
+from src.esa_data import ESA_CHANNELS, STEP, load_esa_channel
+from src.esa_scoring import detection_intervals, test_labels
+from src.threshold import L_S, smooth_errors
+from src.windows import test_targets
 
 SEEDS = [0, 1, 2]
 
@@ -114,11 +128,89 @@ def fig_rare_events(scores):
     save(fig, "esa_rare_events.png")
 
 
+def false_alarm_times(sequences, n_rows, test_start, every_event):
+    """Start times of the detections that touch no labelled event.
+
+    The same rule ESA's scoring uses (rule 4 in src/esa_scoring.py): the
+    flagged rows become time intervals, and an interval that overlaps no
+    labelled event of any kind is a false alarm.
+    """
+    flags = np.zeros(n_rows, dtype=bool)
+    for start, end in sequences:
+        flags[start:end + 1] = True
+    return [d.lower for d in detection_intervals(flags, test_start) if (d & every_event).empty]
+
+
+def fig_drift_floor(channel="channel_42", seed=1):
+    """Milestone 3: one channel over 7 years, with the three floors on top.
+
+    Top: the largest smoothed error of each day (what the floor is compared
+    with) and the floor each method used that day. Bottom: the false alarms
+    each floor gave on this channel, per year.
+    """
+    saved = np.load(f"predictions_esa/{channel}_seed{seed}.npz")
+    errors = smooth_errors(test_targets(saved["test"].reshape(-1, 1)), saved["predicted"], channel)
+    largest = daily_max(errors)
+
+    static = pd.read_csv(f"results/esa_floors_seed{seed}.csv").set_index("channel").floor[channel]
+    rolling = np.load(f"results/esa_dailyfloors_seed{seed}_rolling.npz")[channel]
+    aci = np.load(f"results/esa_dailyfloors_seed{seed}_aci.npz")[channel]
+
+    # Day d of the errors starts 250 test rows (about 2 hours) after the test start.
+    n_rows = len(saved["test"])
+    test_start = load_esa_channel(channel)["test_start_time"]
+    days = test_start + STEP * L_S + pd.to_timedelta(np.arange(len(largest)), unit="D")
+
+    # Every labelled event on the six channels, as time intervals.
+    labels = test_labels(ESA_CHANNELS, test_start, test_start + STEP * (n_rows - 1))
+    every_event = P.Interval(*[P.closed(s, e) for s, e in zip(labels.StartTime, labels.EndTime)])
+
+    fig, (top, bottom) = plt.subplots(2, 1, figsize=(9, 6.2), sharex=True,
+                                      gridspec_kw={"height_ratios": [2.2, 1]})
+    top.plot(days, largest, color="#cfcfcf", lw=0.8, zorder=1, label="daily largest error")
+    top.plot(days, np.where(np.isfinite(aci), aci, np.nan), color=ORANGE, lw=1.2, zorder=2,
+             label="ACI floor (jumps off the chart after big errors)")
+    top.axhline(static, color=AQUA, lw=2, ls="--", zorder=3,
+                label=f"static floor from Milestone 2 ({static:.3f})")
+    top.plot(days, rolling, color=BLUE, lw=2.2, zorder=4, label="rolling floor")
+
+    # The lines all meet around 0.29, so a legend works better than labels on
+    # the lines. It gets a white box so the spikes behind it don't show.
+    top.legend(loc="upper left", ncol=2, frameon=True, facecolor="white",
+               edgecolor="none", framealpha=1)
+    top.set_ylim(0.15, 0.75)       # the interesting part; the 2009 errors reach about 50
+    top.set_ylabel("smoothed error (z-units)")
+    top.set_title(f"Channel {channel[-2:]}, seed {seed}: the normal error creeps up in "
+                  "2010-2012, and the rolling floor follows it", loc="left")
+
+    years = np.arange(days[0].year, days[-1].year + 1)
+    width = 0.27
+    for k, (suffix, name, colour) in enumerate([("ownfloor", "static", AQUA),
+                                                ("rolling", "rolling", BLUE),
+                                                ("aci", "ACI", ORANGE)]):
+        sequences = np.load(f"results/esa_detections_seed{seed}_{suffix}.npz")[channel]
+        alarm_years = [t.year for t in false_alarm_times(sequences, n_rows, test_start,
+                                                          every_event)]
+        counts = [alarm_years.count(y) for y in years]
+        x = pd.to_datetime([f"{y}-07-01" for y in years]) + pd.to_timedelta((k - 1) * width * 365, unit="D")
+        bottom.bar(x, counts, width=width * 365 * 0.9, color=colour, edgecolor="white",
+                   linewidth=2, label=f"{name} floor ({len(alarm_years)} in total)")
+        for xi, c in zip(x, counts):
+            if c > 0:
+                bottom.text(xi, c + 0.4, str(c), ha="center", fontsize=8, color=INK)
+    bottom.set_ylabel("false alarms")
+    bottom.grid(axis="x", visible=False)
+    bottom.legend(loc="upper left", ncol=3)
+    bottom.set_ylim(0, max(bottom.get_ylim()[1], 1) * 1.4)   # room for the legend
+    save(fig, "esa_drift_floor.png")
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     scores = load_scores()
     fig_floors(scores)
     fig_rare_events(scores)
+    fig_drift_floor()
 
 
 if __name__ == "__main__":
