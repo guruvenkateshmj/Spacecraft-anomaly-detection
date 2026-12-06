@@ -383,6 +383,8 @@ The floors are stable, within 7% across seeds, and come out at 0.0016 to
 On average my floor loses, and its spread is ten times wider. One seed beats
 ESA's published 0.786 at almost double its recall; another collapses.
 
+![F0.5 per seed for the three floors](figures/esa_floors.png)
+
 What I take from it:
 
 - **ESA's 0.007 isn't at the noise level.** It sits 2 to 4 times above the
@@ -394,6 +396,8 @@ What I take from it:
   2011–2012, where the normal error has crept up to just under the floor.
 - **Drift is the unstable part.** The floors barely change between seeds;
   what changes is how far each model's errors creep up later.
+
+![Anomalies and rare events kept by each floor](figures/esa_rare_events.png)
 
 So drift is the open problem, and that's what Milestone 3 is for.
 
@@ -435,6 +439,7 @@ plot_channel.py    telemetry / error / threshold plot for one channel
 truncate_test.py   the first-window experiment
 sweep_history.py   the streaming-start sweep
 make_figures.py    every Milestone 1 figure in this README, from results/
+make_figures_esa.py   the two Milestone 2 figures, from results/
 esa_check.py       summary of the loaded ESA data
 train_esa.py       train channels 41-46 with sampled epochs
 score_esa.py       detect, combine channels, score (--esa-pruned, --own-floor)
@@ -478,6 +483,7 @@ python score_esa.py --seed 0                # telemanom's error floor
 python score_esa.py --seed 0 --esa-pruned   # ESA's floor, ~11 min, no retraining
 python pick_floor.py --seed 0               # my floor, from the validation months
 python score_esa.py --seed 0 --own-floor    # scored with my floor
+python make_figures_esa.py                  # the two figures, once all 3 seeds are scored
 ```
 
 ## References
@@ -499,4 +505,3 @@ python score_esa.py --seed 0 --own-floor    # scored with my floor
   thresholding.
 - Which anomalies every ESA seed misses, like Milestone 1's stability analysis.
 - Whether first-window masking shows up on ESA's data too.
-- Figures for Milestone 2.
