@@ -21,6 +21,8 @@ Usage:
     python score_esa.py --no-prune
     python score_esa.py --streaming-start   # my first-window variant from Milestone 1
     python score_esa.py --esa-pruned        # ESA-ADB's error floor of 0.007 (see below)
+    python score_esa.py --seed 1 --own-floor   # my floor from the validation months
+                                               # (run pick_floor.py --seed 1 first)
 """
 
 import argparse
@@ -55,13 +57,15 @@ ESA_REFERENCE = {
 ESA_PRUNED_FLOOR = 0.007
 
 
-def detect_channel(channel, seed, use_pruning, streaming_start, esa_pruned):
+def detect_channel(channel, seed, use_pruning, streaming_start, esa_pruned, own_floor):
     """Flagged [start, end] test rows for one channel, its test length, and
     the error floor I used (in my z-units)."""
     saved = np.load(PREDICTION_DIR / f"{channel}_seed{seed}.npz")
     test = saved["test"].reshape(-1, 1)
     y_test = test_targets(test)                  # (n - 260, 10), same as Milestone 1
-    if esa_pruned:
+    if own_floor is not None:
+        floor = own_floor                        # from pick_floor.py, already in z-units
+    elif esa_pruned:
         floor = ESA_PRUNED_FLOOR / float(saved["std"])
     else:
         floor = MIN_ERROR_VALUE                  # telemanom's 0.05
@@ -79,17 +83,25 @@ def to_flags(sequence_lists, n_rows):
     return flags
 
 
-def main(seed, use_pruning, streaming_start, esa_pruned):
+def main(seed, use_pruning, streaming_start, esa_pruned, own_floor):
     suffix = (("_stream" if streaming_start else "")
               + ("" if use_pruning else "_noprune")
-              + ("_esapruned" if esa_pruned else ""))
+              + ("_esapruned" if esa_pruned else "")
+              + ("_ownfloor" if own_floor else ""))
+
+    # My own floors, one per channel, written by pick_floor.py.
+    own_floors = {}
+    if own_floor:
+        floors = pd.read_csv(f"results/esa_floors_seed{seed}.csv")
+        own_floors = dict(zip(floors.channel, floors.floor))
     started = time.time()
 
     detections, n_rows = {}, None
     for channel in ESA_CHANNELS:
         t = time.time()
         detections[channel], n, floor = detect_channel(channel, seed, use_pruning,
-                                                       streaming_start, esa_pruned)
+                                                       streaming_start, esa_pruned,
+                                                       own_floors.get(channel))
         assert n_rows in (None, n), "channels must share the same test grid"
         n_rows = n
         print(f"{channel}: {len(detections[channel]):4d} flagged sequences   "
@@ -127,7 +139,8 @@ def main(seed, use_pruning, streaming_start, esa_pruned):
 
     print(f"\n{'=' * 78}\nESA-ADB SCORES   seed {seed}   pruning={'on' if use_pruning else 'off'}"
           f"{'   streaming start' if streaming_start else ''}"
-          f"{'   ESA error floor 0.007' if esa_pruned else ''}   "
+          f"{'   ESA error floor 0.007' if esa_pruned else ''}"
+          f"{'   my own error floor' if own_floor else ''}   "
           f"{(time.time() - started) / 60:.0f} min\n{'=' * 78}")
     print(f"flagged {flags.mean():.2%} of the test period, "
           f"in {table.n_detections[0]} separate detections")
@@ -162,5 +175,10 @@ if __name__ == "__main__":
     parser.add_argument("--streaming-start", action="store_true")
     parser.add_argument("--esa-pruned", action="store_true",
                         help="use ESA-ADB's error floor of 0.007 (raw units)")
+    parser.add_argument("--own-floor", action="store_true",
+                        help="use my floors from pick_floor.py")
     args = parser.parse_args()
-    main(args.seed, not args.no_prune, args.streaming_start, args.esa_pruned)
+    if args.esa_pruned and args.own_floor:
+        parser.error("pick one floor: --esa-pruned or --own-floor")
+    main(args.seed, not args.no_prune, args.streaming_start, args.esa_pruned,
+         args.own_floor)

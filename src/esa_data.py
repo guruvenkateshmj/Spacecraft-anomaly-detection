@@ -280,6 +280,9 @@ def load_esa_channel(channel, scale=True):
         "sequences": _runs(np.isin(test_labels, [ANOMALY, RARE_EVENT])),
         "anomaly_sequences": _runs(test_labels == ANOMALY),
         "gaps": _runs(test_labels == GAP),
+        # One label code per validation row. Only pick_floor.py uses these,
+        # to keep labelled events out of what counts as normal error.
+        "validation_labels": labels[validation_from:test_from],
         "test_start_time": start + STEP * test_from,
         "mean": mean,
         "std": std,
